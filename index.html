@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Room Expense Manager (Realtime)</title>
+
+<style>
+  body { font-family: Arial, sans-serif; background: #f4f7fa; margin: 0; padding: 20px; max-width: 900px; margin-left:auto; margin-right:auto;}
+  h1 { color: #0077cc; }
+  table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+  table, th, td { border: 1px solid #ccc; }
+  th, td { padding: 10px; text-align: center; vertical-align: top; }
+  input, select { padding: 5px; margin: 5px 0; }
+  button { padding: 12px 20px; margin-top: 10px; border: none; background-color: #0077cc; color: white; cursor: pointer; border-radius: 5px; font-size: 1rem; transition: all 0.3s ease; }
+  button:hover { background-color: #005fa3; transform: scale(1.05); }
+  .add-expense { font-size: 1.3rem; padding: 16px 30px; font-weight: bold; }
+  .summary { margin-top: 30px; background: #eaf3fc; padding: 15px; border-radius: 8px; }
+  #changeLog { margin-top: 30px; background: #fff4e5; padding: 15px; border-radius: 8px; border: 1px solid #ffc107; max-height: 220px; overflow-y: auto; }
+  #changeLog h3 { margin-top: 0; color: #cc8400; }
+  .log-entry { font-size: 0.9rem; padding: 3px 5px; border-bottom: 1px solid #ffd966; text-align: left; }
+</style>
+</head>
+
+<body>
+
+<h1>Room Expense Manager (Realtime)</h1>
+
+<h3>Add Expense</h3>
+<form id="expenseForm">
+  <label for="payer">Payer:</label>
+  <select id="payer" name="payer" required>
+    <option value="">--Select Student--</option>
+    <option value="Kaif">Kaif</option>
+    <option value="Surkhab">Surkhab</option>
+    <option value="Faizan">Faizan</option>
+    <option value="Furqan">Furqan</option>
+  </select><br/>
+  
+  <label for="description">Description:</label>
+  <input type="text" id="description" name="description" required placeholder="Expense description" /><br/>
+  
+  <label for="amount">Amount (₹):</label>
+  <input type="number" id="amount" name="amount" min="0.01" step="0.01" required placeholder="Amount spent" /><br/>
+  
+  <button type="submit" class="add-expense">➕ Add Expense</button>
+</form>
+
+<h3>Expenses List</h3>
+<table id="expenseTable">
+  <thead>
+    <tr>
+      <th>Payer</th>
+      <th>Description</th>
+      <th>Amount (₹)</th>
+      <th>Actions</th>
+    </tr>
+  </thead>
+  <tbody></tbody>
+</table>
+
+<div class="summary">
+  <h3>Summary</h3>
+  <div id="summaryContent"></div>
+</div>
+
+<div id="changeLog">
+  <h3>Change Log</h3>
+  <table style="width: 100%; border-collapse: collapse;">
+    <thead>
+      <tr>
+        <th>Student</th>
+        <th>Change History</th>
+      </tr>
+    </thead>
+    <tbody id="logEntries">
+      <tr><td colspan="2" style="text-align:center; color:#777;">No changes yet.</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js";
+  import { 
+    getDatabase, ref, onValue, push, set, remove, update, 
+    onChildAdded, onChildChanged, onChildRemoved 
+  } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js";
+
+  // ✅ Your Firebase configuration (replace with your actual config)
+  const firebaseConfig = {
+  apiKey: "AIzaSyCyepkKTr26iJkqhgpaE63V8rM2cC6ldpI",
+  authDomain: "room-expense-manager-ead73.firebaseapp.com",
+  databaseURL: "https://room-expense-manager-ead73-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "room-expense-manager-ead73",
+  storageBucket: "room-expense-manager-ead73.appspot.com",
+  messagingSenderId: "171114214455",
+  appId: "1:171114214455:web:e6bece0302b4067b6b3bb2",
+  measurementId: "G-LPVGSF6WZ4"
+
+  };
+
+  // Initialize Firebase
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+
+  const students = ['Kaif', 'Surkhab', 'Faizan', 'Furqan'];
+
+  const expenseForm = document.getElementById('expenseForm');
+  const expenseTableBody = document.querySelector('#expenseTable tbody');
+  const summaryContent = document.getElementById('summaryContent');
+  const logEntries = document.getElementById('logEntries');
+
+  const expensesRef = ref(db, 'expenses');
+  const changeLogRef = ref(db, 'changeLog');
+
+  let expenses = {};
+  let changeLog = [];
+
+  // ✅ Realtime listeners
+  onChildAdded(expensesRef, snapshot => {
+    expenses[snapshot.key] = snapshot.val();
+    renderExpenses();
+  });
+
+  onChildChanged(expensesRef, snapshot => {
+    expenses[snapshot.key] = snapshot.val();
+    renderExpenses();
+  });
+
+  onChildRemoved(expensesRef, snapshot => {
+    delete expenses[snapshot.key];
+    renderExpenses();
+  });
+
+  onValue(changeLogRef, snapshot => {
+    const data = snapshot.val();
+    changeLog = data ? Object.values(data) : [];
+    renderChangeLog();
+  });
+
+  // ✅ Add Expense
+  expenseForm.addEventListener('submit', e => {
+    e.preventDefault();
+    const payer = document.getElementById('payer').value;
+    const description = document.getElementById('description').value.trim();
+    const amount = parseFloat(document.getElementById('amount').value);
+
+    if (payer && description && !isNaN(amount) && amount > 0) {
+      const newRef = push(expensesRef);
+      set(newRef, { payer, description, amount });
+      expenseForm.reset();
+    }
+  });
+
+  // ✅ Edit Expense
+  window.editExpense = function(id) {
+    const exp = expenses[id];
+    const newDescription = prompt("Edit Description:", exp.description);
+    if (newDescription === null) return;
+    const newAmount = prompt("Edit Amount (₹):", exp.amount);
+    const amountNum = parseFloat(newAmount);
+    if (newDescription.trim() && !isNaN(amountNum) && amountNum > 0) {
+      const oldData = ` "${exp.description}" ₹${exp.amount.toFixed(2)}`;
+      update(ref(db, 'expenses/' + id), { description: newDescription.trim(), amount: amountNum });
+      logAction('Edited', `${exp.payer} edited expense from${oldData} to "${newDescription.trim()}" ₹${amountNum.toFixed(2)}`);
+    } else {
+      alert("Invalid input. Edit cancelled.");
+    }
+  }
+
+  // ✅ Delete Expense
+  window.deleteExpense = function(id) {
+    if (confirm("Are you sure you want to delete this expense?")) {
+      const exp = expenses[id];
+      remove(ref(db, 'expenses/' + id));
+      logAction('Deleted', `${exp.payer} deleted expense "${exp.description}" ₹${exp.amount.toFixed(2)}`);
+    }
+  }
+
+  // ✅ Log Actions
+  function logAction(action, detail) {
+    const now = new Date();
+    const timeStr = now.toLocaleString();
+    const newLogRef = push(changeLogRef);
+    set(newLogRef, { action, detail, time: timeStr });
+  }
+
+  // ✅ Render Functions
+  function renderExpenses() {
+    const expList = Object.entries(expenses);
+    expenseTableBody.innerHTML = '';
+    expList.forEach(([id, exp]) => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${exp.payer}</td>
+        <td>${exp.description}</td>
+        <td>₹${exp.amount.toFixed(2)}</td>
+        <td>
+          <button onclick="editExpense('${id}')">Edit</button>
+          <button onclick="deleteExpense('${id}')" style="background:#d9534f;">Delete</button>
+        </td>`;
+      expenseTableBody.appendChild(tr);
+    });
+    renderSummary();
+  }
+
+  function renderSummary() {
+    const expList = Object.values(expenses);
+    let totalExpense = expList.reduce((sum, exp) => sum + exp.amount, 0);
+    let share = totalExpense / students.length;
+
+    let spendByStudent = {};
+    students.forEach(s => { spendByStudent[s] = 0; });
+    expList.forEach(exp => {
+      spendByStudent[exp.payer] += exp.amount;
+    });
+
+    let html = `<p><b>Total Expense:</b> ₹${totalExpense.toFixed(2)}</p>`;
+    html += `<p><b>Equal Share per Person:</b> ₹${share.toFixed(2)}</p>`;
+    html += `<table style="width:100%; margin-top:10px; border-collapse:collapse;" border="1"><thead><tr><th>Student</th><th>Spent (₹)</th><th>Balance (₹)</th></tr></thead><tbody>`;
+    students.forEach(s => {
+      const balance = spendByStudent[s] - share;
+      html += `<tr>
+        <td>${s}</td>
+        <td>₹${spendByStudent[s].toFixed(2)}</td>
+        <td style="color:${balance >= 0 ? 'green':'red'};">₹${balance.toFixed(2)}</td>
+      </tr>`;
+    });
+    html += `</tbody></table>`;
+    summaryContent.innerHTML = html;
+  }
+
+  function renderChangeLog() {
+    if (changeLog.length === 0) {
+      logEntries.innerHTML = `<tr><td colspan="2" style="text-align:center; color:#777;">No changes yet.</td></tr>`;
+      return;
+    }
+    let rows = '';
+    students.forEach(student => {
+      rows += `<tr><td>${student}</td><td>`;
+      const logs = changeLog.filter(log => log.detail.includes(student));
+      if (logs.length === 0) {
+        rows += '<em>No changes</em>';
+      } else {
+        logs.forEach(log => {
+          rows += `<div class="log-entry">${log.time} - <b>${log.action}</b>: ${log.detail}</div>`;
+        });
+      }
+      rows += '</td></tr>';
+    });
+    logEntries.innerHTML = rows;
+  }
+</script>
+</body>
+</html>
